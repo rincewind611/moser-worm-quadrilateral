@@ -1,0 +1,17 @@
+This work is a modified version of "moser-worm-improved-bounds"
+https://github.com/ethan-keller/moser-worm-improved-bounds
+commit 9a3394130fe4f7b1df6ffdeffda16601795d9ce4
+Copyright 2026 Ethan Keller, licensed under the Apache License, Version 2.0.
+
+Files changed from the original (see keller-9a33941.patch):
+  MoserWorm/UpperBound/Shape.lean
+  MoserWorm/UpperBound/Certificate/Spec.lean
+  scripts/upper/exact.py
+  scripts/upper/export.py
+  scripts/upper/search_model.py
+Files added:
+  MoserWorm/UpperBound/Certificate/Kernel/Fast.lean
+  MoserWorm/UpperBound/Certificate/Kernel/RowSlice.lean
+  and everything in this folder.
+
+Changes and additions: Copyright 2026 Michael King, Apache License, Version 2.0.

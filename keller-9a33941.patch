@@ -1,0 +1,697 @@
+diff --git a/MoserWorm/UpperBound/Certificate/Kernel/Fast.lean b/MoserWorm/UpperBound/Certificate/Kernel/Fast.lean
+new file mode 100644
+--- /dev/null
++++ b/MoserWorm/UpperBound/Certificate/Kernel/Fast.lean
+@@ -0,0 +1,352 @@
++/- The proof body was developed by Claude in work/claude_lean/FamilyBridge.lean.
++   This module imports the upstream arithmetic instead of copying it. -/
++import MoserWorm.UpperBound.Certificate.Kernel.Partition
++
++set_option maxRecDepth 100000
++set_option maxHeartbeats 0
++
++namespace MoserWorm.UpperBound.Certificate.Kernel.Fast
++
++open MoserWorm.UpperBound.Certificate MoserWorm.UpperBound.Certificate.Kernel
++
++/-- The four loops of `kFamilyMaxNorm2`, with the cumulative lists and end forces as parameters. -/
++def kFamilyLoops (k m : Nat) (A B : List KQ2) (Fm Fp : KQ2) (pLo pHi qLo qHi : Nat) : KQ :=
++  let best := kFoldN (fun best a =>
++      kFoldN (fun best b =>
++          kUpd best (kSub2 (A.getD (b + 1) kQ2z) (A.getD a kQ2z)))
++        best a (m - a))
++    kQ0 qLo (m - qLo)
++  let best := kFoldN (fun best j =>
++      kUpd best (kAdd2 (kSub2 (A.getD m kQ2z) (A.getD j kQ2z)) Fm))
++    best 0 (min qHi m + 1)
++  let best := kFoldN (fun best j =>
++      kUpd best (kAdd2 Fp (B.getD j kQ2z)))
++    best pLo (k + 1 - pLo)
++  kFoldN (fun best a =>
++      kFoldN (fun best b =>
++          kUpd best (kSub2 (B.getD b kQ2z) (B.getD a kQ2z)))
++        best a (pHi + 1 - a))
++    best 0 (pHi + 1)
++
++theorem kFamilyMaxNorm2_eq_loops (kR kL : Nat) (C : KVec KQ2) (pLo pHi qLo qHi : Nat) :
++    kFamilyMaxNorm2 kR kL C pLo pHi qLo qHi =
++      kFamilyLoops kR kL (kCommon (kCum C (3 + kR) kL)) (kCommon (kCum C 3 kR))
++        (kRed2 (C.getD kQ2z 0)) (kRed2 (C.getD kQ2z 1)) pLo pHi qLo qHi := rfl
++
++/-- one norm test -/
++def gOK (v : KQ2) : Bool := kLe (kNorm2 v) kQ1
++
++def fAgainst (p : KQ2) : List KQ2 → Bool
++  | [] => true
++  | q :: qs => gOK (kSub2 q p) && fAgainst p qs
++
++/-- all `i ≤ j`: `gOK (l[j] - l[i])`, by structural recursion (no indexing) -/
++def fPairs : List KQ2 → Bool
++  | [] => true
++  | p :: ps => gOK (kSub2 p p) && fAgainst p ps && fPairs ps
++
++/-- The fast family check on the same lists. -/
++def fFamilyOK (k m : Nat) (A B : List KQ2) (Fm Fp : KQ2) (pLo pHi qLo qHi : Nat) : Bool :=
++  (A.length == m + 1) && (B.length == k + 1) && decide (pHi ≤ k) &&
++  fPairs (A.drop qLo) &&
++  (A.take (min qHi m + 1)).all (fun a => gOK (kAdd2 (kSub2 (A.getD m kQ2z) a) Fm)) &&
++  (B.drop pLo).all (fun b => gOK (kAdd2 Fp b)) &&
++  fPairs (B.take (pHi + 1))
++
++theorem kFoldN_inv {σ : Type} (P : σ → Prop) (f : σ → Nat → σ) :
++    ∀ (n a : Nat) (s : σ), P s → (∀ s i, P s → a ≤ i → i < a + n → P (f s i)) → P (kFoldN f s a n)
++  | 0, _, _, hs, _ => hs
++  | n + 1, a, s, hs, h => by
++    show P (kFoldN f (f s a) (a + 1) n)
++    exact kFoldN_inv P f n (a + 1) (f s a) (h s a hs (Nat.le_refl a) (by omega))
++      (fun s i hs h1 h2 => h s i hs (by omega) (by omega))
++
++theorem kUpd_ok (best : KQ) (v : KQ2) (hb : kLe best kQ1 = true) (hv : gOK v = true) :
++    kLe (kUpd best v) kQ1 = true := by
++  unfold kUpd; split
++  · exact hv
++  · exact hb
++
++theorem fAgainst_spec (p : KQ2) : ∀ (l : List KQ2), fAgainst p l = true →
++    ∀ j, j < l.length → gOK (kSub2 (l.getD j kQ2z) p) = true
++  | [], _, j, hj => by simp at hj
++  | q :: qs, h, j, hj => by
++    simp only [fAgainst, Bool.and_eq_true] at h
++    cases j with
++    | zero => simpa using h.1
++    | succ j => simpa using fAgainst_spec p qs h.2 j (by simpa using hj)
++
++theorem fPairs_spec : ∀ (l : List KQ2), fPairs l = true →
++    ∀ i j, i ≤ j → j < l.length → gOK (kSub2 (l.getD j kQ2z) (l.getD i kQ2z)) = true
++  | [], _, i, j, _, hj => by simp at hj
++  | p :: ps, h, i, j, hij, hj => by
++    simp only [fPairs, Bool.and_eq_true] at h
++    cases i with
++    | zero =>
++      cases j with
++      | zero => simpa using h.1.1
++      | succ j => simpa using fAgainst_spec p ps h.1.2 j (by simpa using hj)
++    | succ i =>
++      cases j with
++      | zero => omega
++      | succ j => simpa using fPairs_spec ps h.2 i j (by omega) (by simpa using hj)
++
++theorem getD_drop' (l : List KQ2) (q i : Nat) : (l.drop q).getD i kQ2z = l.getD (q + i) kQ2z := by
++  simp [List.getD_eq_getElem?_getD, List.getElem?_drop]
++
++theorem getD_take' (l : List KQ2) (n i : Nat) (h : i < n) : (l.take n).getD i kQ2z = l.getD i kQ2z := by
++  simp [List.getD_eq_getElem?_getD, h]
++
++theorem fFamily_sound (k m : Nat) (A B : List KQ2) (Fm Fp : KQ2) (pLo pHi qLo qHi : Nat)
++    (h : fFamilyOK k m A B Fm Fp pLo pHi qLo qHi = true) :
++    kLe (kFamilyLoops k m A B Fm Fp pLo pHi qLo qHi) kQ1 = true := by
++  simp only [fFamilyOK, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq, List.all_eq_true] at h
++  obtain ⟨⟨⟨⟨⟨⟨hA, hB⟩, hp⟩, h1⟩, h2⟩, h3⟩, h4⟩ := h
++  unfold kFamilyLoops
++  -- (iv)
++  refine kFoldN_inv (fun b => kLe b kQ1 = true) _ _ _ _ ?_ ?_
++  · -- (iii)
++    refine kFoldN_inv (fun b => kLe b kQ1 = true) _ _ _ _ ?_ ?_
++    · -- (ii)
++      refine kFoldN_inv (fun b => kLe b kQ1 = true) _ _ _ _ ?_ ?_
++      · -- (i)
++        refine kFoldN_inv (fun b => kLe b kQ1 = true) _ _ _ _ (by decide) ?_
++        intro s a hs ha1 ha2
++        refine kFoldN_inv (fun b => kLe b kQ1 = true) _ _ _ _ hs ?_
++        intro s b hs hb1 hb2
++        refine kUpd_ok _ _ hs ?_
++        have := fPairs_spec (A.drop qLo) h1 (a - qLo) (b + 1 - qLo) (by omega)
++          (by simp [List.length_drop, hA]; omega)
++        rw [getD_drop', getD_drop'] at this
++        rwa [show qLo + (b + 1 - qLo) = b + 1 by omega, show qLo + (a - qLo) = a by omega] at this
++      · intro s j hs _ hj
++        refine kUpd_ok _ _ hs ?_
++        have hmem : A.getD j kQ2z ∈ A.take (min qHi m + 1) := by
++          have hjl : j < (A.take (min qHi m + 1)).length := by simp [List.length_take, hA]; omega
++          have := List.getElem_mem hjl
++          rw [← getD_take' A (min qHi m + 1) j (by omega)]
++          simpa [List.getD_eq_getElem?_getD, List.getElem?_eq_getElem hjl] using this
++        exact h2 _ hmem
++    · intro s j hs hj1 hj2
++      refine kUpd_ok _ _ hs ?_
++      have hmem : B.getD j kQ2z ∈ B.drop pLo := by
++        have hjl : j - pLo < (B.drop pLo).length := by simp [List.length_drop, hB]; omega
++        have := List.getElem_mem hjl
++        have e : (B.drop pLo).getD (j - pLo) kQ2z = B.getD j kQ2z := by
++          rw [getD_drop', show pLo + (j - pLo) = j by omega]
++        rw [← e]
++        simpa [List.getD_eq_getElem?_getD, List.getElem?_eq_getElem hjl] using this
++      exact h3 _ hmem
++  · intro s a hs _ ha2
++    refine kFoldN_inv (fun b => kLe b kQ1 = true) _ _ _ _ hs ?_
++    intro s b hs hb1 hb2
++    refine kUpd_ok _ _ hs ?_
++    have := fPairs_spec (B.take (pHi + 1)) h4 a b hb1 (by simp [List.length_take, hB]; omega)
++    rwa [getD_take' B (pHi + 1) b (by omega), getD_take' B (pHi + 1) a (by omega)] at this
++
++
++/-! ## Integer layer: after `kCommon` every component has the same denominator -/
++
++def sameDen (d : Nat) (u : KQ2) : Bool := u.1.2 == d && u.2.2 == d
++
++def zLe (d : Nat) (x y : Int) : Bool := decide (x * x + y * y ≤ ((d : Int) + 1) * ((d : Int) + 1))
++
++theorem gOK_core (d : Nat) (a b c e : Int) :
++    gOK (kSub2 ((a, d), (b, d)) ((c, d), (e, d))) = zLe d (a - c) (b - e) := by
++  simp only [gOK, kNorm2, kSub2, kSub, kMul, kAdd, kLe, kQ1, zLe, dmul, beq_self_eq_true, if_true]
++  by_cases h0 : (d * d + d + d == 0) = true
++  · have hd : d = 0 := by
++      have := beq_iff_eq.mp h0
++      rcases Nat.eq_zero_or_pos d with h | h
++      · exact h
++      · omega
++    subst hd
++    simp
++  · simp only [h0]
++    simp only [Bool.false_eq_true, if_false]
++    congr 1
++    apply propext
++    have key : ((d * d + d + d : Nat) : Int) + 1 = ((d : Int) + 1) * ((d : Int) + 1) := by
++      push_cast
++      grind
++    constructor
++    · intro h; rw [← key]; omega
++    · intro h; rw [← key] at h; omega
++
++theorem gOK_sub_int (d : Nat) (u v : KQ2) (hu : sameDen d u = true) (hv : sameDen d v = true) :
++    gOK (kSub2 u v) = zLe d (u.1.1 - v.1.1) (u.2.1 - v.2.1) := by
++  obtain ⟨⟨a, da⟩, ⟨b, db⟩⟩ := u
++  obtain ⟨⟨c, dc⟩, ⟨e, de⟩⟩ := v
++  simp only [sameDen, Bool.and_eq_true, beq_iff_eq] at hu hv
++  rw [hu.1, hu.2, hv.1, hv.2]
++  exact gOK_core d a b c e
++
++/-- integer all-pairs test on numerators -/
++def zAgainst (d : Nat) (p : Int × Int) : List (Int × Int) → Bool
++  | [] => true
++  | q :: qs => zLe d (q.1 - p.1) (q.2 - p.2) && zAgainst d p qs
++
++def zPairs (d : Nat) : List (Int × Int) → Bool
++  | [] => true
++  | p :: ps => zAgainst d p ps && zPairs d ps
++
++def nums (l : List KQ2) : List (Int × Int) := l.map (fun u => (u.1.1, u.2.1))
++
++theorem zAgainst_sound (d : Nat) (p : KQ2) (hp : sameDen d p = true) :
++    ∀ (l : List KQ2), l.all (sameDen d) = true → zAgainst d (p.1.1, p.2.1) (nums l) = true →
++      fAgainst p l = true
++  | [], _, _ => rfl
++  | q :: qs, hl, h => by
++    simp only [List.all_cons, Bool.and_eq_true] at hl
++    simp only [nums, List.map_cons, zAgainst, Bool.and_eq_true] at h
++    simp only [fAgainst, Bool.and_eq_true]
++    exact ⟨by rw [gOK_sub_int d q p hl.1 hp]; exact h.1, zAgainst_sound d p hp qs hl.2 h.2⟩
++
++theorem zLe_zero (d : Nat) : zLe d 0 0 = true := by
++  simp only [zLe, decide_eq_true_eq]
++  have : (0 : Int) ≤ (d : Int) := Int.natCast_nonneg d
++  have h1 : (0 : Int) ≤ (d : Int) + 1 := by omega
++  simpa using Int.mul_nonneg h1 h1
++
++theorem zPairs_sound (d : Nat) : ∀ (l : List KQ2), l.all (sameDen d) = true →
++    zPairs d (nums l) = true → fPairs l = true
++  | [], _, _ => rfl
++  | p :: ps, hl, h => by
++    simp only [List.all_cons, Bool.and_eq_true] at hl
++    simp only [nums, List.map_cons, zPairs, Bool.and_eq_true] at h
++    simp only [fPairs, Bool.and_eq_true]
++    refine ⟨⟨?_, zAgainst_sound d p hl.1 ps hl.2 h.1⟩, zPairs_sound d ps hl.2 h.2⟩
++    rw [gOK_sub_int d p p hl.1 hl.1]
++    simpa using zLe_zero d
++
++
++/-! ## `kRed` keeps `≤ 1` -/
++
++theorem kLe_one_iff (y : KQ) : kLe y kQ1 = true ↔ y.1 ≤ (y.2 : Int) + 1 := by
++  obtain ⟨n, d⟩ := y
++  show (if (d == 0) = true then decide (n ≤ 1) else decide (n * (((0 : Nat) : Int) + 1) ≤ 1 * ((d : Int) + 1))) = true ↔
++    n ≤ (d : Int) + 1
++  split
++  · next h =>
++    have hd : d = 0 := beq_iff_eq.mp h
++    subst hd
++    constructor
++    · intro h'; have := of_decide_eq_true h'; simpa using this
++    · intro h'; apply decide_eq_true; simpa using h'
++  · constructor
++    · intro h'; have := of_decide_eq_true h'; simpa using this
++    · intro h'; apply decide_eq_true; simpa using h'
++
++theorem kRed_le_one (x : KQ) (h : kLe x kQ1 = true) : kLe (kRed x) kQ1 = true := by
++  rw [kLe_one_iff] at h ⊢
++  obtain ⟨n, d⟩ := x
++  simp only [kRed] at *
++  have hg : 0 < Nat.gcd n.natAbs (d + 1) := Nat.gcd_pos_of_pos_right _ (by omega)
++  have hdvd : Nat.gcd n.natAbs (d + 1) ∣ d + 1 := Nat.gcd_dvd_right _ _
++  have hq : 0 < (d + 1) / Nat.gcd n.natAbs (d + 1) := Nat.div_pos (Nat.le_of_dvd (by omega) hdvd) hg
++  have h1 : n / (Nat.gcd n.natAbs (d + 1) : Int) ≤ ((d : Int) + 1) / (Nat.gcd n.natAbs (d + 1) : Int) :=
++    Int.ediv_le_ediv (by exact_mod_cast hg) h
++  have h2 : (((d + 1) / Nat.gcd n.natAbs (d + 1) - 1 : Nat) : Int) + 1 = ((d : Int) + 1) / (Nat.gcd n.natAbs (d + 1) : Int) := by
++    have : ((d + 1) / Nat.gcd n.natAbs (d + 1) - 1 : Nat) + 1 = (d + 1) / Nat.gcd n.natAbs (d + 1) := by omega
++    have h3 : (((d + 1) / Nat.gcd n.natAbs (d + 1) : Nat) : Int) = ((d : Int) + 1) / (Nat.gcd n.natAbs (d + 1) : Int) := by
++      push_cast; rfl
++    rw [← h3]; exact_mod_cast this
++  rw [h2]; exact h1
++
++/-- What a fast leaf checker has to establish for the family part of `kCheckLeaf`. -/
++theorem family_part_sound (kR kL : Nat) (C : KVec KQ2) (pLo pHi qLo qHi : Nat)
++    (h : fFamilyOK kR kL (kCommon (kCum C (3 + kR) kL)) (kCommon (kCum C 3 kR))
++          (kRed2 (C.getD kQ2z 0)) (kRed2 (C.getD kQ2z 1)) pLo pHi qLo qHi = true) :
++    kLe (kRed (kFamilyMaxNorm2 kR kL C pLo pHi qLo qHi)) kQ1 = true := by
++  rw [kFamilyMaxNorm2_eq_loops]
++  exact kRed_le_one _ (fFamily_sound _ _ _ _ _ _ _ _ _ _ h)
++
++
++/-! ## Drop-in leaf checker with the fast family test, sound for Keller's `kCheckLeaf` -/
++
++def zPart (l : List KQ2) : Bool :=
++  let d := (l.getD 0 kQ2z).1.2
++  l.all (sameDen d) && zPairs d (nums l)
++
++theorem zPart_sound (l : List KQ2) (h : zPart l = true) : fPairs l = true := by
++  simp only [zPart, Bool.and_eq_true] at h
++  exact zPairs_sound _ l h.1 h.2
++
++def fFamilyZ (k m : Nat) (A B : List KQ2) (Fm Fp : KQ2) (pLo pHi qLo qHi : Nat) : Bool :=
++  (A.length == m + 1) && (B.length == k + 1) && decide (pHi ≤ k) &&
++  zPart (A.drop qLo) &&
++  (A.take (min qHi m + 1)).all (fun a => gOK (kAdd2 (kSub2 (A.getD m kQ2z) a) Fm)) &&
++  (B.drop pLo).all (fun b => gOK (kAdd2 Fp b)) &&
++  zPart (B.take (pHi + 1))
++
++theorem fFamilyZ_sound (k m : Nat) (A B : List KQ2) (Fm Fp : KQ2) (pLo pHi qLo qHi : Nat)
++    (h : fFamilyZ k m A B Fm Fp pLo pHi qLo qHi = true) :
++    fFamilyOK k m A B Fm Fp pLo pHi qLo qHi = true := by
++  simp only [fFamilyZ, Bool.and_eq_true] at h
++  obtain ⟨⟨⟨⟨⟨⟨hA, hB⟩, hp⟩, h1⟩, h2⟩, h3⟩, h4⟩ := h
++  simp only [fFamilyOK, Bool.and_eq_true]
++  exact ⟨⟨⟨⟨⟨⟨hA, hB⟩, hp⟩, zPart_sound _ h1⟩, h2⟩, h3⟩, zPart_sound _ h4⟩
++
++/-- `kCheckLeaf` with the family maximum replaced by the fast test. -/
++def kCheckLeafF (nLab : Nat) (ntrie : KVec KQ2) (etrie : KVec (Option KRow))
++    (kR kL : Nat) (target : KQ) (assign : List (Nat × Fin 2))
++    (rect : Nat × Nat × Nat × Nat) (mu : List (RowKey × KQ)) : Bool :=
++  match kApplyRows nLab ntrie etrie assign mu
++      (KVec.full kQ2z (bits nLab + 1), kQ0) with
++  | none => false
++  | some (C, LB) =>
++    let s := kSumTo C nLab
++    if !(kEqZero s.1 && kEqZero s.2) then false
++    else
++      let (pLo, pHi, qLo, qHi) := rect
++      fFamilyZ kR kL (kCommon (kCum C (3 + kR) kL)) (kCommon (kCum C 3 kR))
++        (kRed2 (C.getD kQ2z 0)) (kRed2 (C.getD kQ2z 1)) pLo pHi qLo qHi && kLe target LB
++
++theorem kCheckLeafF_sound (nLab : Nat) (ntrie : KVec KQ2) (etrie : KVec (Option KRow))
++    (kR kL : Nat) (target : KQ) (assign : List (Nat × Fin 2))
++    (rect : Nat × Nat × Nat × Nat) (mu : List (RowKey × KQ))
++    (h : kCheckLeafF nLab ntrie etrie kR kL target assign rect mu = true) :
++    kCheckLeaf nLab ntrie etrie kR kL target assign rect mu = true := by
++  obtain ⟨pLo, pHi, qLo, qHi⟩ := rect
++  unfold kCheckLeafF at h
++  unfold kCheckLeaf
++  split at h
++  · exact absurd h (by decide)
++  · next C LB hrows =>
++    rw [hrows]
++    simp only at h ⊢
++    split at h
++    · exact absurd h (by decide)
++    · next hs =>
++      rw [if_neg hs]
++      simp only [Bool.and_eq_true] at h ⊢
++      exact ⟨family_part_sound kR kL C pLo pHi qLo qHi (fFamilyZ_sound _ _ _ _ _ _ _ _ _ _ h.1), h.2⟩
++
++/-- The faster checker for a generated shard consisting entirely of leaves. -/
++def checkPreparedLeavesF (c : KCtx) (nt : KVec KQ2) (et : KVec (Option KRow)) :
++    Nat → List KOb → Bool
++  | 0, _ => false
++  | _ + 1, obs => obs.all fun
++    | (.leaf mu, assign, rect) =>
++      kCheckLeafF (3 + c.kR + c.kL) nt et c.kR c.kL c.target assign rect mu
++    | _ => false
++
++theorem checkPreparedLeavesF_sound (c : KCtx) (nt : KVec KQ2)
++    (et : KVec (Option KRow)) (fuel : Nat) (obs : List KOb)
++    (h : checkPreparedLeavesF c nt et fuel obs = true) :
++    kCheckPrepared c nt et fuel obs = true := by
++  cases fuel with
++  | zero => simp [checkPreparedLeavesF] at h
++  | succ fuel =>
++    simp only [checkPreparedLeavesF, List.all_eq_true] at h
++    rw [kCheckPrepared, List.all_eq_true]
++    rintro ⟨tree, assign, rect⟩ hmem
++    specialize h _ hmem
++    cases tree with
++    | pl => contradiction
++    | split => contradiction
++    | leaf mu => exact kCheckLeafF_sound _ _ _ _ _ _ _ _ _ h
++
++#print axioms checkPreparedLeavesF_sound
++
++end MoserWorm.UpperBound.Certificate.Kernel.Fast
+diff --git a/MoserWorm/UpperBound/Certificate/Kernel/RowSlice.lean b/MoserWorm/UpperBound/Certificate/Kernel/RowSlice.lean
+new file mode 100644
+--- /dev/null
++++ b/MoserWorm/UpperBound/Certificate/Kernel/RowSlice.lean
+@@ -0,0 +1,39 @@
++import MoserWorm.UpperBound.Certificate.Kernel.Header
++
++namespace MoserWorm.UpperBound.Certificate.Kernel
++
++open MoserWorm.UpperBound.Certificate
++
++private theorem slice_getD {α : Type} (xs : List α) (start len i : Nat)
++    (fallback : α) (hi : i < len) :
++    ((xs.drop start).take len).getD i fallback = xs.getD (start + i) fallback := by
++  simp only [List.getD_eq_getElem?_getD, List.getElem?_take_of_lt hi, List.getElem?_drop]
++
++theorem checkERowsSlice (specs localSpecs : List PSpec)
++    (rows localRows : List (Option RowData)) (T : LabelTables) (named : Array Q2)
++    (start count : Nat)
++    (hs : (specs.drop start).take ((count + 1) / 2) = localSpecs)
++    (hr : (rows.drop (2 * start)).take count = localRows)
++    (checked : (List.range count).all (fun j =>
++      eRowAtL localSpecs T named j == localRows.getD j none) = true) :
++    (List.range' (2 * start) count).all (fun k =>
++      eRowAtL specs T named k == rows.toArray.getD k none) = true := by
++  rw [List.all_eq_true] at checked ⊢
++  intro k hk
++  have limits := List.mem_range'_1.mp hk
++  let j := k - 2 * start
++  have hj : j < count := by omega
++  have hk' : 2 * start + j = k := by omega
++  have hd : j / 2 < (count + 1) / 2 := by omega
++  have hdiv : start + j / 2 = k / 2 := by omega
++  have hmod : j % 2 = k % 2 := by omega
++  have hray : (⟨j % 2, Nat.mod_lt j two_pos⟩ : Fin 2) =
++      ⟨k % 2, Nat.mod_lt k two_pos⟩ := Fin.ext hmod
++  have h := checked j (List.mem_range.mpr hj)
++  rw [← hs, ← hr] at h
++  unfold eRowAtL at h ⊢
++  rw [slice_getD _ _ _ _ _ hd, slice_getD _ _ _ _ _ hj, hdiv, hk', hray] at h
++  rw [toArray_getD]
++  exact h
++
++end MoserWorm.UpperBound.Certificate.Kernel
+diff --git a/MoserWorm/UpperBound/Certificate/Spec.lean b/MoserWorm/UpperBound/Certificate/Spec.lean
+--- a/MoserWorm/UpperBound/Certificate/Spec.lean
++++ b/MoserWorm/UpperBound/Certificate/Spec.lean
+@@ -25,7 +25,7 @@
+ /-- Half-angle parameters of the four normals. -/
+ def tLit : Fin 4 → ℚ := ![-631/58, -1, 7/16, 37/56]
+ /-- Offsets of the four supporting lines. -/
+-def hLit : Fin 4 → ℚ := ![0, 0, 130783/250000, 446199/1000000]
++def hLit : Fin 4 → ℚ := ![0, 0, 52182417/100000000, 178033401/400000000]
+ /-- The four outward normals (computed from `tLit`). -/
+ def nLit (i : Fin 4) : Q2 := unitFromHalftan (tLit i)
+ 
+diff --git a/MoserWorm/UpperBound/Shape.lean b/MoserWorm/UpperBound/Shape.lean
+--- a/MoserWorm/UpperBound/Shape.lean
++++ b/MoserWorm/UpperBound/Shape.lean
+@@ -29,13 +29,13 @@
+ 
+ /-- Consecutive side intersections, beginning with walls 0 and 1. -/
+ def vK : Fin 4 → Q2 :=
+-  ![(0, 0), (7977763/10350000, 0),
+-    (17120833/37500000, 813103273/2800000000),
+-    (-2452220315467/25111690600000, 52906127323101/100446762400000)]
++  ![(0, 0), (1061042479/1380000000, 0),
++    (2277070789/5000000000, 46346886561/160000000000),
++    (-978435905871333/10044676240000000, 21109544801917299/40178704960000000)]
+ 
+ def vtx (i : Fin 4) : Plane := qPlane (vK i)
+ 
+-def areaK : ℚ := 7170601298323360123534337 / 29109471743520000000000000
++def areaK : ℚ := 18120109480863131032171269599 / 73928817126400000000000000000
+ 
+ theorem qPlane_inner (u v : Q2) :
+     inner ℝ (qPlane u) (qPlane v) = (qdot u v : ℝ) := by
+@@ -273,7 +273,7 @@
+   norm_num [cross_apply, vtx, qPlane, vK, areaK]
+ 
+ theorem Kquad_chord_sq_gt :
+-    (103 / 100 : ℝ) < dist (vtx 1) (vtx 3) ^ 2 := by
++    (102 / 100 : ℝ) < dist (vtx 1) (vtx 3) ^ 2 := by
+   rw [dist_eq_norm, Complex.sq_norm]
+   norm_num [Complex.normSq_apply, vtx, qPlane, vK]
+ 
+diff --git a/scripts/upper/exact.py b/scripts/upper/exact.py
+--- a/scripts/upper/exact.py
++++ b/scripts/upper/exact.py
+@@ -44,7 +44,9 @@
+ 
+ 
+ T = [Q("-631/58"), Q(-1), Q("7/16"), Q("37/56")]
+-H = [Q(0), Q(0), Q("130783/250000"), Q("446199/1000000")]
++import os as _os
++_S = Q(_os.environ.get("WORM_SCALE", "1"))
++H = [Q(0), Q(0), Q("130783/250000") * _S, Q("446199/1000000") * _S]
+ RAYS = [
+     [Q("5541045/8027539"), Q("24427652/40137695"), Q(1), Q(0)],
+     [Q("47299645/118570699"), Q("502233812/592853495"), Q(0), Q(1)],
+diff --git a/scripts/upper/export.py b/scripts/upper/export.py
+--- a/scripts/upper/export.py
++++ b/scripts/upper/export.py
+@@ -7,6 +7,7 @@
+ from fractions import Fraction
+ import gzip
+ import hashlib
++from itertools import islice
+ import json
+ from pathlib import Path
+ import sys
+@@ -66,7 +67,9 @@
+     )
+ 
+ 
+-def export(certificates, output):
++def export(certificates, output, *, integer_checker=False, selected_shards=None, multipliers=None):
++    if (selected_shards is None) != (multipliers is None):
++        raise ValueError("selected shard export requires shard IDs and a multiplier file")
+     # Publish incomplete before validation or overwriting any generated source.
+     atomic_json(output / "manifest.json", {"schema": 1, "complete": False, "modules": []})
+     sources = export_sources()
+@@ -92,10 +95,34 @@
+             raise ValueError("unknown tree node")
+ 
+     collect_paths(tree, [], [0, metadata["kR"], 0, metadata["kL"]])
+-    leaves = []
+-    for name in manifest["files"]:
+-        with gzip.open(certificates / name, "rt") as f:
+-            leaves.extend(json.loads(line) for line in f)
++
++    def tree_depth(node):
++        if node[0] == "l":
++            return 0
++        children = node[2:] if node[0] == "p" else [child for _, child in node[1]]
++        return 1 + max(map(tree_depth, children))
++
++    cut_depth = max(32, tree_depth(tree) + 1)
++    if cut_depth > 999:
++        raise ValueError("certificate tree exceeds the checker fuel")
++    remaining_fuel = 1000 - cut_depth
++    def read_leaves():
++        for name in manifest["files"]:
++            with gzip.open(certificates / name, "rt") as f:
++                yield from map(json.loads, f)
++
++    leaf_total = metadata["leaves"]
++    shard_total = (leaf_total + SHARD_SIZE - 1) // SHARD_SIZE
++    shard_ids = range(shard_total)
++    if selected_shards is not None:
++        selected = sorted(selected_shards)
++        if not selected or len(set(selected)) != len(selected) or any(i not in shard_ids for i in selected):
++            raise ValueError("invalid selected shards")
++        shard_ids = selected
++        with multipliers.open() as f:
++            leaves = iter(list(map(json.loads, f)))
++    else:
++        leaves = read_leaves()
+     geom = Geometry(metadata["specs"])
+     if [geom.kR, geom.kL] != [metadata["kR"], metadata["kL"]]:
+         raise ValueError("label count mismatch")
+@@ -185,17 +212,41 @@
+         "theorem rows_present : (decodeCtx kctxData).eRows.all Option.isSome = true :=\n"
+         "  decodeCtx_rows_present kctxData (by decide +kernel)\n",
+     )
++    # Check the angular sort once. Each row proof uses only its literal slices.
++    emit(
++        "Named",
++        [GEN + ".Data"],
++        "noncomputable def namedLiteral : Array Q2 :=\n"
++        f"    (({list_text(map(kq2, geom.named))} : List KQ2).map toQ2).toArray\n"
++        "theorem namedLiteral_eq : namedLiteral = namedByAngle (decodeCtx kctxData).T :=\n"
++        "  by decide +kernel\n",
++    )
+     row_cuts = []
+     for i, lo in enumerate(range(0, len(geom.erows), 64)):
+         n = min(64, len(geom.erows) - lo)
+         row_cuts.append((lo, n))
++        start = lo // 2
++        specs = list_text(map(spec_text, geom.specs[start : start + (n + 1) // 2]))
++        rows = list_text(f"some erow{k}" for k in range(lo, lo + n))
+         emit(
+             f"Rows{i}",
+-            [GEN + ".Data"],
++            [GEN + ".Named", NS + ".Kernel.RowSlice"],
++            f"private noncomputable def localSpecs : List PSpec := "
++            f"({specs} : List KPSpec).map decodePSpec\n"
++            f"private noncomputable def localRows : List (Option RowData) := "
++            f"({rows} : List (Option KRow)).map (Option.map decodeRow)\n"
++            f"private theorem localRowsOK : (List.range {n}).all (fun k =>\n"
++            "    eRowAtL localSpecs (decodeCtx kctxData).T namedLiteral k ==\n"
++            "      localRows.getD k none) = true := by decide +kernel\n"
+             f"theorem rowsOK{i} : (List.range' {lo} {n}).all (fun k =>\n"
+             "    eRowAtL (specsL.map decodePSpec) (decodeCtx kctxData).T\n"
+             "      (namedByAngle (decodeCtx kctxData).T) k ==\n"
+-            "        (decodeCtx kctxData).eRows.getD k none) = true := by decide +kernel\n",
++            "        (decodeCtx kctxData).eRows.getD k none) = true := by\n"
++            "  rw [← namedLiteral_eq]\n"
++            "  exact checkERowsSlice (specsL.map decodePSpec) localSpecs\n"
++            "    (eRowsL.map (Option.map decodeRow)) localRows\n"
++            f"    (decodeCtx kctxData).T namedLiteral {start} {n}\n"
++            "    (by rfl) (by rfl) localRowsOK\n",
+         )
+ 
+     def key_text(key):
+@@ -208,12 +259,18 @@
+         m, r = divmod(key - floor - 1, 2)
+         return f"(.e {m} {r})"
+ 
+-    shard_count = 0
+-    for shard, lo in enumerate(range(0, len(leaves), SHARD_SIZE)):
+-        shard_count += 1
++    shard_count = len(shard_ids)
++    leaf_count = 0
++    for shard in shard_ids:
++        start = shard * SHARD_SIZE
++        expected = range(start, min(start + SHARD_SIZE, leaf_total))
++        batch = list(islice(leaves, len(expected)))
++        if [record[0] for record in batch] != list(expected):
++            raise ValueError(f"incorrect leaf coverage for shard {shard}")
+         body = []
+         obs = []
+-        for index, den, pairs in leaves[lo : lo + SHARD_SIZE]:
++        for index, den, pairs in batch:
++            leaf_count += 1
+             if den <= 0 or not pairs or any(n <= 0 for _, n in pairs):
+                 raise ValueError("nonpositive certificate multiplier or denominator")
+             body.append(f"noncomputable def den{index} : Nat := {den - 1}")
+@@ -228,22 +285,41 @@
+             assignments = list_text(f"({m}, {r})" for m, r in assign)
+             obs.append(f"(leaf{index}, {assignments}, {rect_text(rect)})")
+         body.append(f"noncomputable def obs{shard} : List KOb := " + list_text(obs))
++        if integer_checker:
++            fast = NS + ".Kernel.Fast"
++            body.append(
++                f"private theorem integerChecked{shard} : {fast}.checkPreparedLeavesF\n"
++                f"    kctxData normalsTrie escapeTrie {remaining_fuel} obs{shard} = true := by decide +kernel\n\n"
++                f"theorem checked{shard} : kCheckPrepared kctxData normalsTrie escapeTrie\n"
++                f"    {remaining_fuel} obs{shard} = true :=\n"
++                f"  {fast}.checkPreparedLeavesF_sound _ _ _ _ _ integerChecked{shard}"
++            )
++        else:
++            body.append(
++                f"theorem checked{shard} : kCheckPrepared kctxData normalsTrie escapeTrie\n"
++                f"    {remaining_fuel} obs{shard} = true := by decide +kernel"
++            )
+         body.append(
+-            f"theorem checked{shard} : kCheckPrepared kctxData normalsTrie escapeTrie\n"
+-            f"    968 obs{shard} = true := by decide +kernel"
+-        )
+-        body.append(
+             f"theorem accepted{shard} : ∀ ob ∈ obs{shard},\n"
+-            "    checkTree (decodeCtx kctxData) 968 (decodeTree ob.1)\n"
++            f"    checkTree (decodeCtx kctxData) {remaining_fuel} (decodeTree ob.1)\n"
+             "      ob.2.1 ob.2.2 = true :=\n"
+             f"  checkPrepared_sound _ _ _ normalsTrie_eq escapeTrie_eq _ _ checked{shard}"
+         )
+-        emit(f"Shard{shard}", [GEN + ".Tries"], "\n\n".join(body))
++        imports = [GEN + ".Tries"]
++        if integer_checker:
++            imports.extend([NS + ".Kernel.Fast", "MoserWorm.Common.Audit"])
++            body.append(f"audit_axioms {GEN}.accepted{shard}")
++        if selected_shards is not None:
++            body.append(f"#print axioms accepted{shard}")
++        emit(f"Shard{shard}", imports, "\n\n".join(body))
+ 
+-    if [x[0] for x in leaves] != list(range(metadata["leaves"])):
+-        raise ValueError("missing or repeated leaf index")
+-    if set(paths) != set(range(metadata["leaves"])):
++    if next(leaves, None) is not None:
++        raise ValueError("unexpected extra leaf record")
++    if set(paths) != set(range(leaf_total)):
+         raise ValueError("tree leaves do not match the certificate frontier")
++    if selected_shards is not None:
++        print(f"generated dry-run shards {shard_ids}; {leaf_count} leaves")
++        return
+ 
+     def skeleton(node):
+         if node[0] == "l":
+@@ -266,9 +342,9 @@
+         "Tree",
+         [GEN + f".Shard{i}" for i in range(shard_count)],
+         f"noncomputable def ktreeData : KTree := {skeleton(tree)}\n\n"
+-        f"theorem topOK : kCutTop kctxData.eRows.length 32 ktreeData []\n"
++        f"theorem topOK : kCutTop kctxData.eRows.length {cut_depth} ktreeData []\n"
+         f"    (0, {geom.kR}, 0, {geom.kL}) = true := by decide +kernel\n\n"
+-        f"theorem frontierEq : kCutFrontier 32 ktreeData [] (0, {geom.kR}, 0, {geom.kL}) =\n"
++        f"theorem frontierEq : kCutFrontier {cut_depth} ktreeData [] (0, {geom.kR}, 0, {geom.kL}) =\n"
+         f"    {obs_sum} := by rfl\n",
+     )
+     body = [
+@@ -300,8 +376,8 @@
+         f"    (by decide +kernel) rowsAll{len(row_cuts)-1}"
+     )
+     body.append(
+-        "private theorem all_obligations : ∀ ob ∈ kCutFrontier 32 ktreeData []\n"
+-        f"    (0, {geom.kR}, 0, {geom.kL}), checkTree (decodeCtx kctxData) 968\n"
++        f"private theorem all_obligations : ∀ ob ∈ kCutFrontier {cut_depth} ktreeData []\n"
++        f"    (0, {geom.kR}, 0, {geom.kL}), checkTree (decodeCtx kctxData) {remaining_fuel}\n"
+         "      (decodeTree ob.1) ob.2.1 ob.2.2 = true := by\n"
+         "  rw [frontierEq]\n"
+         + "".join(
+@@ -312,7 +388,7 @@
+     )
+     body.append(
+         "theorem certOK : checkCert theCert = true :=\n"
+-        "  checkCert_of_kernel kCertData kctxData 32 (by omega)\n"
++        f"  checkCert_of_kernel kCertData kctxData {cut_depth} (by omega)\n"
+         "    (by decide +kernel) orthoOK buildOK (by rfl) (by rfl)\n"
+         "    labelsOK_checked rows_identity rows_present (by rfl) topOK all_obligations"
+     )
+@@ -327,7 +403,7 @@
+         "modules": modules,
+         "shards": shard_count,
+         "row_modules": len(row_cuts),
+-        "leaves": len(leaves),
++        "leaves": leaf_count,
+         "shard_size": SHARD_SIZE,
+         "sha256": hashes,
+         "inputs": snapshot,
+@@ -336,5 +412,5 @@
+     if inputs(certificates)[0] != snapshot or export_sources() != sources:
+         raise ValueError("upper inputs or exporter sources changed during export")
+     atomic_json(output / "manifest.json", build)
+-    print(f"generated {len(modules)} modules; {len(leaves)} leaves; {shard_count} shards")
++    print(f"generated {len(modules)} modules; {leaf_count} leaves; {shard_count} shards")
+     return build
+diff --git a/scripts/upper/search_model.py b/scripts/upper/search_model.py
+--- a/scripts/upper/search_model.py
++++ b/scripts/upper/search_model.py
+@@ -170,7 +170,8 @@
+         problem = cp.Problem(cp.Maximize(-self.constants[selected] @ mu), constraints)
+         for settings in self.solver_options(tight):
+             try:
+-                value = problem.solve(solver="CLARABEL", **settings)
++                # Retries may change settings that Clarabel cannot update in place.
++                value = problem.solve(solver="CLARABEL", warm_start=False, **settings)
+                 if (
+                     value is None
+                     or not isfinite(value)
